@@ -56,12 +56,20 @@ char sbuf[128];
 
 #if MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
   bool packet_ready = false;
+  void update_csma_parameters();
 #endif
 
 void setup() {
   #if MCU_VARIANT == MCU_ESP32
     boot_seq();
     EEPROM.begin(EEPROM_SIZE);
+
+    #if HAS_RADIO_EXPANDER
+      // Initialise the I2C GPIO expanders that carry the LoRa reset,
+      // antenna switch and LNA enable lines (Arduino Nesso N1)
+      nesso_board_init();
+    #endif
+
     Serial.setRxBufferSize(CONFIG_UART_BUFFER_SIZE);
 
     #if BOARD_MODEL == BOARD_TDECK
@@ -129,7 +137,7 @@ void setup() {
     boot_seq();
   #endif
 
-  #if BOARD_MODEL != BOARD_RAK4631 && BOARD_MODEL != BOARD_HELTEC_T114 && BOARD_MODEL != BOARD_TECHO && BOARD_MODEL != BOARD_T3S3 && BOARD_MODEL != BOARD_TBEAM_S_V1 && BOARD_MODEL != BOARD_HELTEC32_V4
+  #if BOARD_MODEL != BOARD_RAK4631 && BOARD_MODEL != BOARD_HELTEC_T114 && BOARD_MODEL != BOARD_TECHO && BOARD_MODEL != BOARD_T3S3 && BOARD_MODEL != BOARD_TBEAM_S_V1 && BOARD_MODEL != BOARD_HELTEC32_V4 && BOARD_MODEL != BOARD_NESSO_N1
     // Some boards need to wait until the hardware UART is set up before booting
     // the full firmware. In the case of the RAK4631 and Heltec T114, the line below will wait
     // until a serial connection is actually established with a master. Thus, it
@@ -145,8 +153,10 @@ void setup() {
   #endif
 
   #if HAS_NP == false
-    pinMode(pin_led_rx, OUTPUT);
-    pinMode(pin_led_tx, OUTPUT);
+    #if BOARD_MODEL != BOARD_NESSO_N1
+      pinMode(pin_led_rx, OUTPUT);
+      pinMode(pin_led_tx, OUTPUT);
+    #endif
   #endif
 
   #if HAS_TCXO == true
