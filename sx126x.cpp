@@ -6,8 +6,12 @@
 #if MODEM == SX1262
 #include "sx126x.h"
 
+#if HAS_RADIO_EXPANDER
+  #include "NessoN1.h"
+#endif
+
 #if MCU_VARIANT == MCU_ESP32
-  #if MCU_VARIANT == MCU_ESP32 and !defined(CONFIG_IDF_TARGET_ESP32S3)
+  #if MCU_VARIANT == MCU_ESP32 and !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(CONFIG_IDF_TARGET_ESP32C6)
     #include "soc/rtc_wdt.h"
   #endif
   #define ISR_VECT IRAM_ATTR
@@ -94,6 +98,9 @@
 #elif defined(NRF52840_XXAA)
   extern SPIClass spiModem;
   #define SPI spiModem
+#elif BOARD_MODEL == BOARD_NESSO_N1
+  extern SPIClass nessoSPI;
+  #define SPI nessoSPI
 #endif
 
 #if HAS_LORA_PA
@@ -133,7 +140,7 @@ bool sx126x::preInit() {
   pinMode(_ss, OUTPUT);
   digitalWrite(_ss, HIGH);
   
-  #if BOARD_MODEL == BOARD_T3S3 || BOARD_MODEL == BOARD_HELTEC32_V3 || BOARD_MODEL == BOARD_HELTEC32_V4 || BOARD_MODEL == BOARD_TDECK || BOARD_MODEL == BOARD_XIAO_S3
+  #if BOARD_MODEL == BOARD_T3S3 || BOARD_MODEL == BOARD_HELTEC32_V3 || BOARD_MODEL == BOARD_HELTEC32_V4 || BOARD_MODEL == BOARD_TDECK || BOARD_MODEL == BOARD_XIAO_S3 || BOARD_MODEL == BOARD_NESSO_N1
     SPI.begin(pin_sclk, pin_miso, pin_mosi, pin_cs);
   #elif BOARD_MODEL == BOARD_TECHO
     SPI.setPins(pin_miso, pin_sclk, pin_mosi);
@@ -299,6 +306,10 @@ void sx126x::setPacketParams(long preamble_symbols, uint8_t headermode, uint8_t 
 }
 
 void sx126x::reset(void) {
+  #if HAS_RADIO_EXPANDER
+    // LoRa reset line is routed through an I2C GPIO expander
+    nesso_lora_reset();
+  #endif
   if (_reset != -1) {
     pinMode(_reset, OUTPUT);
     digitalWrite(_reset, LOW);
@@ -338,6 +349,12 @@ int sx126x::begin(long frequency) {
   if (_busy != -1) { pinMode(_busy, INPUT); }
   if (!_preinit_done) { if (!preInit()) { return false; } }
   if (_rxen != -1) { pinMode(_rxen, OUTPUT); }
+
+  #if BOARD_MODEL == BOARD_NESSO_N1
+    // The Nesso N1 module is wired for the SX1262 internal LDO regulator.
+    uint8_t regulator_mode = 0x00;
+    executeOpcode(OP_REGULATOR_MODE_6X, &regulator_mode, 1);
+  #endif
 
   calibrate();
   calibrate_image(frequency);
@@ -431,7 +448,16 @@ int sx126x::begin(long frequency) {
   return 1;
 }
 
-void sx126x::end() { sleep(); SPI.end(); _preinit_done = false; }
+void sx126x::end() {
+  sleep();
+  // On the Nesso N1 the ST7789 display shares this SPI bus with the radio.
+  // Tearing the bus down here would null out SPIClass::_spi and make the
+  // display fault on its next access, so keep the shared bus alive.
+  #if BOARD_MODEL != BOARD_NESSO_N1
+    SPI.end();
+  #endif
+  _preinit_done = false;
+}
 
 int sx126x::beginPacket(int implicitHeader) {
   #if HAS_LORA_PA
@@ -459,6 +485,9 @@ int sx126x::beginPacket(int implicitHeader) {
 
 int sx126x::endPacket() {
   setPacketParams(_preambleLength, _implicitHeaderMode, _payloadLength, _crcMode);
+  #if BOARD_MODEL == BOARD_NESSO_N1
+    nesso_rf_tx();
+  #endif
   uint8_t timeout[3] = {0}; // Put in single TX mode
   executeOpcode(OP_TX_6X, timeout, 3);
 
@@ -484,6 +513,9 @@ int sx126x::endPacket() {
   mask[0] = 0x00;
   mask[1] = IRQ_TX_DONE_MASK_6X;
   executeOpcode(OP_CLEAR_IRQ_STATUS_6X, mask, 2);
+  #if BOARD_MODEL == BOARD_NESSO_N1
+    nesso_rf_rx();
+  #endif
   if (timed_out) { return 0; } else { return 1; }
 }
 
@@ -674,6 +706,9 @@ void sx126x::receive(int size) {
   } else { explicitHeaderMode(); }
 
   if (_rxen != -1) { rxAntEnable(); }
+  #if BOARD_MODEL == BOARD_NESSO_N1
+    nesso_rf_rx();
+  #endif
   uint8_t mode[3] = {0xFF, 0xFF, 0xFF}; // Continuous mode
   executeOpcode(OP_RX_6X, mode, 3);
 }
@@ -703,6 +738,8 @@ void sx126x::enableTCXO() {
       uint8_t buf[4] = {MODE_TCXO_1_8V_6X, 0x00, 0x00, 0xFF};
     #elif BOARD_MODEL == BOARD_HELTEC32_V4
       uint8_t buf[4] = {MODE_TCXO_1_8V_6X, 0x00, 0x00, 0xFF};
+    #elif BOARD_MODEL == BOARD_NESSO_N1
+      uint8_t buf[4] = {MODE_TCXO_3_0V_6X, 0x00, 0x00, 0xFF};
     #endif
     executeOpcode(OP_DIO3_TCXO_CTRL_6X, buf, 4);
   #endif
