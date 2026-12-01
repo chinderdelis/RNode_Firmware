@@ -19,6 +19,10 @@ ARDUINO_ESP_CORE_VER = 2.0.17
 # Version 3.2.0 of the Arduino ESP core is based on ESP-IDF v5.4.1
 # ARDUINO_ESP_CORE_VER = 3.2.0
 
+# The Nesso N1 needs the ESP32 core 3.x line. Core 3.3.11 ships the
+# built-in esp32:esp32:arduino_nesso_n1 board definition.
+NESSO_ESP_CORE_VER = 3.3.11
+
 all: release
 
 clean:
@@ -39,6 +43,12 @@ prep-esp32:
 	arduino-cli lib install "Adafruit ST7735 and ST7789 Library"
 	arduino-cli lib install "Adafruit NeoPixel"
 	arduino-cli lib install "XPowersLib"
+	arduino-cli lib install "Crypto"
+
+prep-esp32-nesso:
+	arduino-cli core update-index --config-file arduino-cli.yaml
+	arduino-cli core install esp32:esp32@$(NESSO_ESP_CORE_VER) --config-file arduino-cli.yaml
+	arduino-cli lib install "Adafruit ST7735 and ST7789 Library"
 	arduino-cli lib install "Crypto"
 
 prep-samd:
@@ -150,6 +160,12 @@ firmware-techo:
 
 firmware-xiao_s3:
 	arduino-cli compile --log --fqbn "esp32:esp32:XIAO_ESP32S3" -e --build-property "build.partitions=no_ota" --build-property "upload.maximum_size=2097152" --build-property "compiler.cpp.extra_flags=\"-DBOARD_MODEL=0x3E\""
+
+firmware-nesso_n1:
+	@rm -rf build/RNode_Firmware
+	@mkdir -p build/RNode_Firmware
+	@for f in *.ino *.h *.cpp; do ln -sfn "$(CURDIR)/$$f" "build/RNode_Firmware/$$f"; done
+	arduino-cli compile --log --fqbn "esp32:esp32:arduino_nesso_n1:PartitionScheme=no_ota,UploadSpeed=460800" -e --build-path build/esp32.esp32.arduino_nesso_n1 --build-property "compiler.cpp.extra_flags=\"-DBOARD_MODEL=0x43\" \"-DMODEM=0x03\"" build/RNode_Firmware
 
 upload:
 	arduino-cli upload -p /dev/ttyUSB0 --fqbn unsignedio:avr:rnode
@@ -276,6 +292,9 @@ upload-xiao_s3:
 	rnodeconf /dev/ttyACM0 --firmware-hash $$(./partition_hashes ./build/esp32.esp32.XIAO_ESP32S3/RNode_Firmware.ino.bin)
 	@sleep 3
 	python ./Release/esptool/esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 --before default_reset --after hard_reset write_flash -z --flash_mode dio --flash_freq 80m --flash_size 4MB 0x210000 ./Release/console_image.bin
+
+upload-nesso_n1:
+	arduino-cli upload -p /dev/ttyACM0 --fqbn "esp32:esp32:arduino_nesso_n1:UploadSpeed=460800" --input-dir build/esp32.esp32.arduino_nesso_n1
 
 release: release-all
 
@@ -515,3 +534,10 @@ release-xiao_s3:
 	cp build/esp32.esp32.XIAO_ESP32S3/RNode_Firmware.ino.partitions.bin build/rnode_firmware_xiao_esp32s3.partitions
 	zip --junk-paths ./Release/rnode_firmware_xiao_esp32s3.zip ./Release/esptool/esptool.py ./Release/console_image.bin build/rnode_firmware_xiao_esp32s3.boot_app0 build/rnode_firmware_xiao_esp32s3.bin build/rnode_firmware_xiao_esp32s3.bootloader build/rnode_firmware_xiao_esp32s3.partitions
 	rm -r build
+
+release-nesso_n1: firmware-nesso_n1
+	cp ~/.arduino15/packages/esp32/hardware/esp32/$(NESSO_ESP_CORE_VER)/tools/partitions/boot_app0.bin build/rnode_firmware_nesso_n1.boot_app0
+	cp build/esp32.esp32.arduino_nesso_n1/RNode_Firmware.ino.bin build/rnode_firmware_nesso_n1.bin
+	cp build/esp32.esp32.arduino_nesso_n1/RNode_Firmware.ino.bootloader.bin build/rnode_firmware_nesso_n1.bootloader
+	cp build/esp32.esp32.arduino_nesso_n1/RNode_Firmware.ino.partitions.bin build/rnode_firmware_nesso_n1.partitions
+	zip --junk-paths ./Release/rnode_firmware_nesso_n1.zip ./Release/esptool/esptool.py build/rnode_firmware_nesso_n1.boot_app0 build/rnode_firmware_nesso_n1.bin build/rnode_firmware_nesso_n1.bootloader build/rnode_firmware_nesso_n1.partitions
